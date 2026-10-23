@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "oops-retry",
+  "owner": {
+    "name": "Luis Perez Morales",
+    "url": "https://github.com/lperezmo"
+  },
+  "plugins": [
+    {
+      "name": "oops-retry",
+      "source": "./",
+      "description": "When a turn dies on a dropped connection or a server error, asks Claude to try again, up to 5 times in a row.",
+      "category": "productivity"
+    }
+  ],
+  "metadata": {
+    "description": "oops-retry: a Claude Code mod that retries turns that die on a dropped connection or a server error."
+  }
+}

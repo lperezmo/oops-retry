@@ -1,0 +1,11 @@
+{
+  "name": "oops-retry",
+  "version": "0.1.0",
+  "description": "When a turn dies on a dropped connection or a server error, asks Claude to try again, up to 5 times in a row.",
+  "author": {
+    "name": "Luis Perez Morales",
+    "url": "https://github.com/lperezmo"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/lperezmo/oops-retry"
+}
