@@ -1,4 +1,4 @@
-import type { Register, Timer } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
 
 // Sent under the plugin's name, never as the person's own words.
 const RETRY_TEXT =
@@ -17,14 +17,27 @@ const RETRYABLE = new Set<string>(['server_error', 'overloaded', 'unknown'])
 // Prompts a person sent, as far as the engine can tell.
 const FROM_PERSON = new Set<string>(['composer', 'bridge', 'sdk', 'slack-ping'])
 
+// A toast that fails (the mod unloading mid-retry) is not worth a crash.
+function toast($: EngineInterface, text: string) {
+  try {
+    void Promise.resolve($.ui.toast(text)).catch(() => undefined)
+  } catch {
+    // Nothing to tell anyone.
+  }
+}
+
 export const register: Register = on => {
   let retries = 0
   let unattended = 0
   // Undefined when StopFailure named no kind: a dropped connection can do that.
   let lastErrorKind: string | undefined
   let pending: Timer | undefined
+  // Goes up each time the session moves on. A retry already firing compares it
+  // after each wait, since no timer is left to cancel by then.
+  let epoch = 0
 
   const cancelPending = () => {
+    epoch += 1
     pending?.cancel()
     pending = undefined
   }
@@ -42,15 +55,25 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   // Any prompt but this mod's own means the session moved on: drop the retry.
-  on('prompt.submit', ($, e, next) => {
-    cancelPending()
-
-    if (FROM_PERSON.has(e.origin.kind)) {
-      retries = 0
-      unattended = 0
+  // One the engine or another hook drops starts nothing, so the retry stands.
+  on('prompt.submit', async ($, e, next) => {
+    // A retry already past its timer must not land behind this prompt.
+    if (pending === undefined) {
+      epoch += 1
     }
 
-    return next(e)
+    const result = await next(e)
+
+    if (result.drop === undefined) {
+      cancelPending()
+
+      if (FROM_PERSON.has(e.origin.kind)) {
+        retries = 0
+        unattended = 0
+      }
+    }
+
+    return result
   }).catch(($, e, next) => next(e))
 
   // A turn that starts during the wait, whatever started it, replaces the retry.
@@ -91,7 +114,7 @@ export const register: Register = on => {
     }
 
     if (isHopeless(lastErrorKind)) {
-      $.ui.toast(`Not retrying: the API said ${lastErrorKind}.`)
+      toast($, `Not retrying: the API said ${lastErrorKind}.`)
       retries = 0
       lastErrorKind = undefined
 
@@ -99,14 +122,14 @@ export const register: Register = on => {
     }
 
     if (retries >= MAX_RETRIES) {
-      $.ui.toast(`Still failing after ${MAX_RETRIES} retries, over to you.`)
+      toast($, `Still failing after ${MAX_RETRIES} retries, over to you.`)
       retries = 0
 
       return next(e)
     }
 
     if (unattended >= MAX_UNATTENDED) {
-      $.ui.toast(`Retried ${MAX_UNATTENDED} times since your last message, over to you.`)
+      toast($, `Retried ${MAX_UNATTENDED} times since your last message, over to you.`)
 
       return next(e)
     }
@@ -115,40 +138,46 @@ export const register: Register = on => {
     unattended += 1
     const attempt = retries
     const seconds = DELAYS[attempt - 1] ?? 30
-    $.ui.toast(`Connection hiccup, retrying in ${seconds}s (${attempt}/${MAX_RETRIES})`)
+    toast($, `Connection hiccup, retrying in ${seconds}s (${attempt}/${MAX_RETRIES})`)
 
     pending = $.clock.after(seconds * 1000, async () => {
       pending = undefined
+      const mine = epoch
       // The kind can land after turn.complete, so check it again here.
       const kind = lastErrorKind
       lastErrorKind = undefined
 
-      if (isHopeless(kind)) {
-        $.ui.toast(`Not retrying: the API said ${kind}.`)
-        retries = 0
-
-        return
-      }
-
-      // Someone with a draft in the box is here to decide for themselves.
-      const draft = await $.prompt.read().catch(() => undefined)
-
-      if (draft !== undefined && draft.text.trim() !== '') {
-        $.ui.toast('Left the retry to you, since you are typing.')
-        retries = 0
-
-        return
-      }
-
       try {
+        if (isHopeless(kind)) {
+          toast($, `Not retrying: the API said ${kind}.`)
+          retries = 0
+
+          return
+        }
+
+        // Someone with a draft in the box is here to decide for themselves.
+        const draft = await $.prompt.read().catch(() => undefined)
+
+        // A prompt, a turn or the session's end arrived during the read.
+        if (mine !== epoch) {
+          return
+        }
+
+        if (draft !== undefined && draft.text.trim() !== '') {
+          toast($, 'Left the retry to you, since you are typing.')
+          retries = 0
+
+          return
+        }
+
         const sent = await $.prompt.submit({ text: RETRY_TEXT })
 
         if (sent.drop !== undefined) {
-          $.ui.toast('The retry was not accepted, over to you.')
+          toast($, 'The retry was not accepted, over to you.')
           retries = 0
         }
       } catch {
-        $.ui.toast('The retry could not be sent, over to you.')
+        toast($, 'The retry could not be sent, over to you.')
         retries = 0
       }
     })

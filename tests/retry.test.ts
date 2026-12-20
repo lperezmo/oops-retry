@@ -47,7 +47,7 @@ test('a failed turn is retried after the wait', async ($, on) => {
   expect(seen.submitted[0]).toMatch(/Do not repeat a step that already ran/)
 })
 
-test('it gives up after five failures in a row', async ($, on) => {
+test('it gives up after five retries in a row', async ($, on) => {
   const clock = mock.clock(on)
   const seen = engine(on)
 
@@ -144,7 +144,7 @@ test("a subagent's failed turn is not retried", async ($, on) => {
   expect(seen.toasts).toEqual([])
 })
 
-test('the person interrupting cancels a pending retry', async ($, on) => {
+test('a turn ending aborted during the wait cancels the retry', async ($, on) => {
   const clock = mock.clock(on)
   const seen = engine(on)
 
@@ -239,4 +239,79 @@ test('retries stop after fifteen with no message from the person', async ($, on)
 
   expect(seen.submitted.length).toBe(15)
   expect(seen.toasts.at(-1)).toMatch(/15 times since your last message/)
+})
+
+test('a prompt arriving while the retry reads the draft stops it', async ($, on) => {
+  const clock = mock.clock(on)
+  const submitted: string[] = []
+  let hasRaced = false
+  on('prompt.submit', (_, e) => {
+    submitted.push(e.origin.kind)
+
+    return { text: e.text }
+  })
+  on('prompt.read', async () => {
+    if (!hasRaced) {
+      hasRaced = true
+      await $.prompt.submit(typed)
+    }
+
+    return { value: { text: '', cursor: 0 } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('turn.complete', () => ({ text: '' }))
+
+  await $.turn.complete(failed)
+  await clock.advance(31000)
+
+  expect(submitted).toEqual(['composer'])
+})
+
+test('the session ending while the retry reads the draft stops it', async ($, on) => {
+  const clock = mock.clock(on)
+  const submitted: string[] = []
+  let hasRaced = false
+  on('prompt.submit', (_, e) => {
+    submitted.push(e.origin.kind)
+
+    return { text: e.text }
+  })
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('prompt.read', async () => {
+    if (!hasRaced) {
+      hasRaced = true
+      await $.session.end({ reason: 'clear', sessionId: 's', resume: { sessionId: 's' } } as never)
+    }
+
+    return { value: { text: '', cursor: 0 } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('turn.complete', () => ({ text: '' }))
+
+  await $.turn.complete(failed)
+  await clock.advance(31000)
+
+  expect(submitted).toEqual([])
+})
+
+test('a prompt that is dropped during the wait leaves the retry standing', async ($, on) => {
+  const clock = mock.clock(on)
+  const submitted: string[] = []
+  on('prompt.submit', (_, e) => {
+    if (e.origin.kind !== 'plugin') {
+      return { drop: 'not now' }
+    }
+    submitted.push(e.text)
+
+    return { text: e.text }
+  })
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('turn.complete', () => ({ text: '' }))
+
+  await $.turn.complete(failed)
+  await $.prompt.submit({ ...typed, origin: { kind: 'task-notification' } }).catch(() => undefined)
+  await clock.advance(31000)
+
+  expect(submitted.length).toBe(1)
 })

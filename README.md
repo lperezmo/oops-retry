@@ -5,12 +5,13 @@ When a turn dies on an API error, it waits a bit and asks Claude to check what a
 completed and carry on from there, without repeating a step that already ran.
 
 - Waits 2, 5, 10, 20, then 30 seconds before each retry, with a toast showing the count.
-- Gives up after 5 failures in a row and hands it back to you.
+- Gives up after 5 retries in a row and hands it back to you.
 - Starts the count over after a clean answer or when you send a message.
-- Retries only dropped connections, server errors and overload. Billing, sign-in, bad
-  requests, usage limits and any error kind it does not know are left to you.
+- Retries server errors, overload, errors the API reports as `unknown`, and failed turns
+  that came with no error kind at all (a dropped connection can be either of the last two).
+  Billing, sign-in, bad requests, usage limits and every other named kind are left to you.
 - Drops a waiting retry when anything else starts a turn (your message, a scheduled task,
-  another session), when you have a draft in the prompt box, and on `/clear` or exit.
+  another session), when you have a draft in the terminal's prompt box, and on `/clear` or exit.
 - Stops after 15 retries with no message from you, so an unattended session cannot loop.
 
 To cancel a retry that is counting down, send any message. Esc stops a running turn, but
